@@ -157,13 +157,27 @@ const sample=()=>({id:"sample",sample:true,q:{basics:["Power and breakers","Fuse
  {t:"New belt over-tensioned",r:{what:"y",where:"m",when:"y",extent:"m"},a:"Only if the extra drag shows mostly while starting, not at run speed"},
  {t:"Motor bearing failing",r:{what:"y",where:"m",when:"n",extent:"n"},a:"Doesn't explain a sudden start on Tuesday"}],
  verify:"Check the drive's parameter change log. Set accel back to 3.0 s, run one shift and count F12 trips. Check belt tension against spec while it's locked out.",
- result:"pending",fix:"",prevent:""});
+ result:"pending",fix:"",prevent:"",updated:Date.now()-50*60000});
+const ALLB=["Power and breakers","Fuses","Air pressure","E-stops reset","Guards and doors closed","Fault history on HMI or drive"];
+const sampleQ=o=>Object.assign(Q0(),o);
+const samples=()=>[sample(),
+ {id:"sample-pe221",sample:true,equip:"Sorter induct SI-02, photo eye PE-221",dev:"False jams on PE-221; line stops 10 to 15 times a shift",safe:true,updated:Date.now()-5*3600000,
+  q:sampleQ({basics:ALLB.slice(),code:"JAM PE-221",twin:"no",when:"random",before:"no",chg:"no",tested:"Watched the PE-221 input on the PLC while flexing the cable. The input dropped out at TB3.",fixed:"yes",fixNote:"Re-terminated a loose wire at TB3-14. Wiggle test clean, no jams for a full shift."})},
+ {id:"sample-sp01",sample:true,equip:"Spiral conveyor SP-01 drive motor",dev:"Motor running hot (165 °F) and getting louder over two weeks",safe:true,updated:Date.now()-26*3600000,
+  q:sampleQ({basics:["Power and breakers","Fuses","Fault history on HMI or drive"],twin:"no",when:"worse",before:"yes",chg:"no",tested:"Current normal at 6.1 A (FLA 7.2 A). Noise is coming from the drive-end bearing."})},
+ {id:"sample-dv07",sample:true,equip:"Sortation divert DV-07 (pneumatic)",dev:"Divert fires slow; cartons miss the lane on long runs",safe:true,updated:Date.now()-3*86400000,
+  q:sampleQ({basics:["Power and breakers","E-stops reset","Guards and doors closed","Fault history on HMI or drive"],twin:"no",when:"worse",before:"no",chg:"yes",chgWhat:["Maintenance or PM done"],chgNote:"Quarterly PM on the air prep unit on Monday",tested:"Gauge at the DV-07 regulator read 45 psi. Spec is 80 psi.",fixed:"yes",fixNote:"Regulator was turned down during the PM. Reset to 80 psi and locked it. Added a pressure check to the PM sheet."})},
+ {id:"sample-ac12",sample:true,equip:"Accumulation conveyor AC-12, zone 4",dev:"All four zone 4 photo eyes dead; zone won't accumulate",safe:true,updated:Date.now()-6*86400000,
+  q:sampleQ({basics:["Power and breakers","E-stops reset","Fault history on HMI or drive"],code:"I/O fault, slot 6",twin:"no",when:"always",before:"yes",chg:"unsure",tested:"24 VDC good at the power supply, 0 V at the zone 4 terminal strip. Split the path at the fuse block.",fixed:"yes",fixNote:"Blown 2 A fuse F4-6 on the 24 VDC branch. A pinched sensor cable was shorting it. Replaced the cable and the fuse."})}
+].map(norm);
 
 const norm=c=>{c.q=Object.assign(Q0(),c.q||{});c.rows=c.rows||blank().rows;DIMS.forEach(d=>c.rows[d.k]=Object.assign({is:"",not:"",dist:"",chg:""},c.rows[d.k]||{}));c.causes=(c.causes||[]).map(x=>({t:x.t||"",r:x.r||{},a:x.a||""}));return c};
 let cases=[],cur=null,step=0,mode="quick";
 try{cases=(JSON.parse(localStorage.getItem(KEY))||[]).map(norm)}catch(e){cases=[]}
 try{mode=localStorage.getItem(KEY+"-mode")||"quick"}catch(e){}
-if(!cases.length)cases=[sample()];
+if(!cases.length)cases=samples();
+else if(cases.every(c=>c.sample)){const have=new Set(cases.map(c=>c.id));cases=cases.concat(samples().filter(x=>!have.has(x.id)))}
+cases.sort((a,b)=>(b.updated||0)-(a.updated||0));
 cur=cases[0];
 /* ---- sync backends ----
    Claude artifact: each person's cases live privately at data/users/<id>/<caseId>.
@@ -203,12 +217,12 @@ function merge(changes,opt={}){
   else if((r.updated||0)>(cases[i].updated||0)||(ch.author&&!cases[i]._author)){if(cases[i]===cur)changedCur=true;cases[i]=r}
  }
  if(opt.first&&opt.migrate){
-  const ups=cases.filter(c=>!opt.remoteIds.has(c.id)&&c.id!="sample");
-  if(opt.remoteIds.size)cases=cases.filter(c=>c.id!="sample"||opt.remoteIds.has("sample"));
+  const ups=cases.filter(c=>!opt.remoteIds.has(c.id)&&!c.sample);
+  if(opt.remoteIds.size)cases=cases.filter(c=>!c.sample||opt.remoteIds.has(c.id));
   setTimeout(()=>ups.forEach(c=>queue(c.id)),0);
  }
  cases.sort((a,b)=>(b.updated||0)-(a.updated||0));
- if(!cases.length&&!co)cases=[sample()];
+ if(!cases.length&&!co)cases=samples();
  if(!cases.includes(cur)){const k=cases.find(c=>c.id==cur.id);if(!k&&view=="case")view="home";cur=k||cases[0]||blank();changedCur=true}
  cache();renderPick();
  if(changedCur&&view=="case"&&!$("main").contains(document.activeElement))render();
@@ -279,7 +293,7 @@ function leaveCompany(keepAuth){
  if(chan){try{sb.removeChannel(chan)}catch(e){}chan=null}
  Object.keys(timers).forEach(k=>clearTimeout(timers[k]));pending.clear();
  remote=null;co=null;ckey=KEY;
- if(!keepAuth){cases=load(KEY);if(!cases.length)cases=[sample()];cur=cases[0];view="home";auth.state="out";auth.list=[];setSync("local");render(true)}
+ if(!keepAuth){cases=load(KEY);if(!cases.length)cases=samples();cur=cases[0];view="home";auth.state="out";auth.list=[];setSync("local");render(true)}
 }
 async function refreshRole(){
  if(!co||!sb)return false;
