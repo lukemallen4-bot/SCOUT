@@ -2,6 +2,10 @@
 
 Method-based troubleshooting for maintenance techs and engineers.
 
+**[Open the SCOUT app →](https://lukemallen4-bot.github.io/SCOUT/app/)**
+
+On a phone, open the link, then add it to your Home Screen (iPhone: Share → Add to Home Screen) to use it like an app.
+
 SCOUT is a five-step way to find a fault instead of guessing at it:
 
 | Step | What you do |
