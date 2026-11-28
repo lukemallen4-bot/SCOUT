@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCOUT Troubleshooting Coach</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: plain-spoken shop-floor coach; calm, procedural, no fluff.
+   IDEA: an ISA-101 style high-performance HMI screen crossed with a maintenance work order.
+   PICTURE: the working tool itself — stepper, IS/IS NOT grid, cause test matrix.
+   COLOUR and TYPE: HMI grey ground, dark ink header band, one alarm-orange accent for "most probable"; Barlow Condensed labels like panel nameplates, Barlow body.
+   LAYOUT: single calm column, sticky step bar, Back/Next at the foot; cards stack on phones, IS/IS NOT pairs side by side on wide screens. */
+:root{color-scheme:light dark;
+--bg:light-dark(#dfe2e4,#14171a);--panel:light-dark(#f5f6f7,#1f2428);--ink:light-dark(#151a1d,#e7eaec);
+--mute:light-dark(#566068,#9ca5ac);--line:light-dark(#bfc5ca,#363d43);--field:light-dark(#ffffff,#171b1e);
+--head:#1b2024;--headink:#eef1f3;--acc:#e0520f;--accsoft:light-dark(#fde6da,#3a2216);--no:light-dark(#8a9298,#6b737a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.lbl,.step,button{font-family:"Barlow Condensed",Barlow,sans-serif}
+header{background:var(--head);color:var(--headink);padding:18px max(5vw,16px) 14px}
+header .row{max-width:900px;margin:auto;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:clamp(30px,6vw,40px);line-height:1.05;letter-spacing:.01em}
+h1 span{color:var(--acc)}
+.cases{display:flex;gap:8px;flex-wrap:wrap}
+select,input,textarea{font:16px/1.45 Barlow,sans-serif;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:6px;padding:10px 12px;width:100%}
+header select{background:#262c31;color:var(--headink);border-color:#3b434a;max-width:260px;min-height:44px}
+textarea{resize:vertical;min-height:64px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button{font-size:17px;font-weight:600;min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.ghost{background:transparent;color:var(--headink);border-color:#4a535a}
+nav.steps{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav.steps .in{max-width:900px;margin:auto;display:flex;overflow-x:auto;padding:0 max(5vw,16px);gap:4px;scrollbar-width:none}
+.step{flex:none;background:none;border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--mute);font-size:18px;padding:0 12px}
+.step[aria-current=true]{color:var(--ink);border-color:var(--acc)}
+.step .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-inline-end:6px;vertical-align:middle}
+.step.done .dot{background:var(--ink)}
+main{max-width:900px;margin:auto;padding:22px max(5vw,16px) 40px}
+h2{font-size:30px;line-height:1.1;margin:0 0 6px}
+.lead{color:var(--mute);margin:0 0 18px;max-width:62ch}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.card h3{margin:0 0 4px;font-size:22px}
+.lbl{display:block;font-size:16px;font-weight:600;margin:12px 0 5px;color:var(--ink)}
+.hint{font-size:14px;color:var(--mute);margin:0 0 6px}
+.tip{border-inline-start:4px solid var(--acc);background:var(--accsoft);padding:10px 14px;border-radius:0 8px 8px 0;margin:0 0 16px;font-size:15px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 14px}
+@media(max-width:600px){.pair{grid-template-columns:minmax(0,1fr)}}
+.check{display:flex;gap:12px;align-items:flex-start;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--field);cursor:pointer}
+.check input{width:24px;height:24px;flex:none;margin:2px 0 0;accent-color:var(--acc)}
+.foot{display:flex;justify-content:space-between;gap:10px;margin-top:20px}
+.cause{display:flex;gap:8px;margin-bottom:8px}.cause input{flex:1}
+.cause button{flex:none;padding:0 14px}
+.ref{font-size:15px;margin:0;padding-inline-start:18px}.ref li{margin-bottom:4px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button[aria-pressed=true][data-v=q]{background:var(--ink);color:var(--panel)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chips button{font:500 15px Barlow,sans-serif;border-radius:22px;background:var(--field)}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.q{font:600 20px/1.2 "Barlow Condensed";margin:0 0 8px}
+.q small{display:block;font:400 14px Barlow;color:var(--mute);margin-top:2px}
+.look{list-style:none;margin:0;padding:0;counter-reset:l}
+.look li{counter-increment:l;position:relative;padding:10px 0 10px 40px;border-top:1px solid var(--line)}
+.look li:first-child{border-top:0}
+.look li::before{content:counter(l);position:absolute;left:0;top:10px;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#fff;font:700 16px/28px "Barlow Condensed";text-align:center}
+.look b{display:block;font:600 18px "Barlow Condensed"}
+.card.go{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+.bar2{max-width:900px;margin:10px auto 0;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}
+.mode{display:grid;grid-auto-flow:column;border:1px solid #4a535a;border-radius:6px;overflow:hidden}
+.mode button{border:0;border-radius:0;background:transparent;color:#b9c1c7}
+.mode button[aria-pressed=true]{background:var(--acc);color:#fff}
+.sync{font-size:13px;color:#b9c1c7}
+.sync::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#8a949b;margin-inline-end:6px}
+.sync[data-s=synced]::before{background:#e7eaec}.sync[data-s=saving]::before{background:var(--acc)}
+body.home nav.steps,body.home #delBtn{display:none}
+.ltr{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:8px;background:var(--acc);color:#fff;font:700 28px "Barlow Condensed";margin-inline-end:12px;flex:none}
+.hdr{display:flex;align-items:center;margin-bottom:6px}.hdr h2{margin:0}
+.step b{color:var(--acc);margin-inline-end:4px}
+details.how{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin:14px 0 0}
+details.how summary{cursor:pointer;font:600 19px "Barlow Condensed";min-height:28px}
+.how ol{margin:10px 0 2px;padding:0;list-style:none}.how li{display:flex;gap:12px;align-items:flex-start;padding:6px 0}
+.how .ltr{width:32px;height:32px;font-size:20px;margin:0}
+.big{width:100%;min-height:64px;font-size:24px;margin-bottom:18px}
+.sec{display:flex;justify-content:space-between;align-items:baseline;margin:22px 0 8px}
+.sec h2{font-size:24px;margin:0}.sec span{color:var(--mute);font-size:14px}
+.list{list-style:none;margin:0;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.list li+li{border-top:1px solid var(--line)}
+.list button{all:unset;box-sizing:border-box;width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 16px;cursor:pointer;min-height:64px}
+.list button:focus-visible{outline:3px solid var(--acc);outline-offset:-3px}
+.list .m{font:600 19px/1.2 "Barlow Condensed";overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .d{grid-column:1;color:var(--mute);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list .t{grid-row:1/3;grid-column:2;align-self:center;text-align:right;font-size:13px;color:var(--mute);white-space:nowrap}
+.list .t .badge{display:block;margin-bottom:4px}
+.badge.wip{background:var(--accsoft);color:var(--ink)}
+.seg button{border:0;border-radius:0;border-inline-start:1px solid var(--line);font-size:15px;padding:0 6px;background:var(--field)}
+.seg button:first-child{border-inline-start:0}
+.seg button[aria-pressed=true][data-v=y]{background:var(--ink);color:var(--panel)}
+.seg button[aria-pressed=true][data-v=m]{background:var(--accsoft);color:var(--ink)}
+.seg button[aria-pressed=true][data-v=n]{background:var(--no);color:#fff}
+.trow{display:grid;grid-template-columns:7em minmax(0,1fr);gap:10px;align-items:center;margin:8px 0}
+.trow b{font-family:"Barlow Condensed";font-size:17px}
+.rank{list-style:none;margin:0;padding:0}
+.rank li{display:flex;gap:10px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}
+.rank li:first-child{border-top:0}
+.badge{flex:none;font:600 14px "Barlow Condensed";padding:2px 8px;border-radius:4px;background:var(--line);color:var(--ink);white-space:nowrap}
+.badge.top{background:var(--acc);color:#fff}
+.out{text-decoration:line-through;color:var(--mute)}
+.card.lead-cause{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+pre{white-space:pre-wrap;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:12px;max-height:360px;overflow:auto}
+.note{font-size:13px;color:var(--mute);margin:6px 0 0}
+.empty{color:var(--mute);font-style:italic}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);max-width:340px}
+dialog::backdrop{background:#0008}
+@media(prefers-reduced-motion:no-preference){main>section{animation:in .18s ease-out}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
+</style>
+</head>
+<body>
+<header><div class="row">
+  <h1>SCOUT <span>Coach</span></h1>
+  <div class="cases">
+    <button class="ghost" id="homeBtn">Home</button>
+    <button class="ghost" id="newBtn">New case</button>
+    <button class="ghost" id="delBtn" aria-label="Delete this case">Delete</button>
+  </div>
+</div>
+<div class="bar2"><div class="mode" role="group" aria-label="Mode"><button id="mQuick">Quick</button><button id="mDeep">Advanced</button></div><span class="sync" id="sync" aria-live="polite"></span></div>
+</header>
+<nav class="steps" aria-label="Steps"><div class="in" id="stepBar"></div></nav>
+<main id="main"></main>
+<dialog id="dlg"><p id="dlgMsg"></p><div class="foot"><button id="dlgNo">Cancel</button><button class="pri" id="dlgYes">Delete</button></div></dialog>
+
+<script>
+{
+const SCOUT=[["S","Secure","Make it safe and check the basics."],["C","Clarify","One machine, one symptom."],["O","Observe & compare","Good vs bad: the twin, before and after, when it happens and when it doesn't."],["U","Uncover changes","What changed in parts, settings, product, maintenance or environment?"],["T","Test & track","Quickest, safest check first. Split the signal path in half. Fix it and log what worked."]];
+const BASICS=["Power and breakers","Fuses","Air pressure","E-stops reset","Guards and doors closed","Fault history on HMI or drive"];
+const DIMS=[
+ {k:"what",n:"What",is:"What object has the problem? What exactly is wrong (fault code, symptom)?",not:"What similar object could have it but doesn't? What other defect could it be but isn't?"},
+ {k:"where",n:"Where",is:"Where on the line, the machine or the cycle is it seen?",not:"Where could it be seen but isn't?"},
+ {k:"when",n:"When",is:"When was it first seen? When in the shift, cycle or sequence does it happen?",not:"When could it have happened but didn't? Before what date was it fine?"},
+ {k:"extent",n:"Extent",is:"How many, how often, how bad? Getting worse, better or steady?",not:"How many could have it but don't? How often could it happen but doesn't?"}];
+const KEY="tsc-cases-v1";
+const Q0=()=>({basics:[],code:"",tested:"",chg:"",chgWhat:[],chgNote:"",twin:"",when:"",before:"",fixed:"",fixNote:""});
+const CHG=["Parts replaced","Settings or program changed","New product or carton","Maintenance or PM done","Moved or adjusted","Weather or temperature"];
+const blank=()=>({id:"c"+Date.now(),q:Q0(),equip:"",dev:"",safe:false,rows:Object.fromEntries(DIMS.map(d=>[d.k,{is:"",not:"",dist:"",chg:""}])),causes:[],verify:"",result:"",fix:"",prevent:"",sample:false});
+const sample=()=>({id:"sample",sample:true,q:{basics:["Power and breakers","Fuses","E-stops reset","Fault history on HMI or drive"],code:"F12 overcurrent",tested:"",chg:"yes",chgWhat:["Parts replaced","Settings or program changed"],chgNote:"New belt Tuesday; accel time shortened from 3 s to 1 s",twin:"no",when:"start",before:"no",fixed:"",fixNote:""},equip:"Merge conveyor CV-104 (PowerFlex VFD, 5 hp)",dev:"VFD trips F12 overcurrent on start-up; conveyor stops and backs up the merge",safe:true,
+ rows:{what:{is:"CV-104 drive, fault F12 overcurrent",not:"CV-103 and CV-105, same drive and motor model; no other fault codes",dist:"Only CV-104 had work done on it this week",chg:"New belt installed Tue day shift; accel time changed 3.0 s → 1.0 s Tue to close a product gap"},
+ where:{is:"During acceleration, right after a stop",not:"At steady run speed",dist:"Trip happens only while the drive is ramping up",chg:"Shorter accel ramp means much higher current while ramping"},
+ when:{is:"Since Tue 2nd shift; mostly the first start after the line fills up",not:"Before Tuesday; not during continuous running",dist:"Starts with product loaded on the belt",chg:"Both changes on Tuesday"},
+ extent:{is:"6–8 trips a shift, about 1 start in 5",not:"Not every start; empty-belt starts are fine",dist:"Heavier load at start",chg:"None"}},
+ causes:[{t:"Accel time cut to 1.0 s, so loaded starts pull past the current limit",r:{what:"y",where:"y",when:"y",extent:"y"},a:""},
+ {t:"New belt over-tensioned",r:{what:"y",where:"m",when:"y",extent:"m"},a:"Only if the extra drag shows mostly while starting, not at run speed"},
+ {t:"Motor bearing failing",r:{what:"y",where:"m",when:"n",extent:"n"},a:"Doesn't explain a sudden start on Tuesday"}],
+ verify:"Check the drive's parameter change log. Set accel back to 3.0 s, run one shift and count F12 trips. Check belt tension against spec while it's locked out.",
+ result:"pending",fix:"",prevent:""});
+
+const norm=c=>{c.q=Object.assign(Q0(),c.q||{});c.rows=c.rows||blank().rows;DIMS.forEach(d=>c.rows[d.k]=Object.assign({is:"",not:"",dist:"",chg:""},c.rows[d.k]||{}));c.causes=(c.causes||[]).map(x=>({t:x.t||"",r:x.r||{},a:x.a||""}));return c};
+let cases=[],cur=null,step=0,mode="quick";
+try{cases=(JSON.parse(localStorage.getItem(KEY))||[]).map(norm)}catch(e){cases=[]}
+try{mode=localStorage.getItem(KEY+"-mode")||"quick"}catch(e){}
+if(!cases.length)cases=[sample()];
+cur=cases[0];
+/* ---- sync: each person's cases live privately at data/users/<id>/<caseId> ---- */
+let coll=null;const timers={},pending=new Set(),writing={};
+const SYNC={local:"Saved on this device",connecting:"Connecting…",saving:"Saving…",synced:"Synced",offline:"Can't reach sync. Saved on this device"};
+function setSync(s){const el=$("sync");if(el){el.dataset.s=s;el.textContent=SYNC[s]}}
+const cache=()=>{try{localStorage.setItem(KEY,JSON.stringify(cases))}catch(e){}};
+function save(c=cur){c.updated=Date.now();cache();if(coll)queue(c.id)}
+function queue(id){pending.add(id);setSync("saving");clearTimeout(timers[id]);timers[id]=setTimeout(()=>flush(id),700)}
+async function flush(id,retry){
+ timers[id]=null;
+ if(writing[id]){timers[id]=setTimeout(()=>flush(id),400);return}
+ const c=cases.find(x=>x.id==id);if(!c){pending.delete(id);return}
+ writing[id]=true;
+ try{await coll.doc(id).set(JSON.parse(JSON.stringify(c)));if(!timers[id])pending.delete(id)}
+ catch(e){if(e&&e.code=="unavailable"&&!retry){writing[id]=false;setTimeout(()=>flush(id,true),800+Math.random()*800);return}setSync("offline")}
+ writing[id]=false;
+ if(!pending.size&&$("sync").dataset.s!="offline")setSync("synced");
+}
+function removeRemote(id){clearTimeout(timers[id]);pending.delete(id);if(coll)coll.doc(id).delete().catch(()=>setSync("offline"))}
+function applyRemote(snap,first){
+ let changedCur=false;
+ for(const ch of snap.docChanges()){
+  const id=ch.doc.id,i=cases.findIndex(c=>c.id==id);
+  if(pending.has(id))continue;
+  if(ch.type=="removed"){if(i>=0){cases.splice(i,1);if(cur.id==id)changedCur=true}continue}
+  const r=norm(JSON.parse(JSON.stringify(ch.doc.data()||{})));r.id=id;
+  if(i<0)cases.push(r);
+  else if((r.updated||0)>(cases[i].updated||0)){if(cases[i]===cur)changedCur=true;cases[i]=r}
+ }
+ if(first){
+  const remote=new Set(snap.docs.map(d=>d.id));
+  const ups=cases.filter(c=>!remote.has(c.id)&&c.id!="sample");
+  if(!snap.empty)cases=cases.filter(c=>c.id!="sample"||remote.has("sample"));
+  setTimeout(()=>ups.forEach(c=>queue(c.id)),0);
+ }
+ cases.sort((a,b)=>(b.updated||0)-(a.updated||0));
+ if(!cases.length)cases=[sample()];
+ if(!cases.includes(cur)){const k=cases.find(c=>c.id==cur.id);if(!k&&view=="case")view="home";cur=k||cases[0];changedCur=true}
+ cache();renderPick();
+ if(changedCur&&view=="case"&&!$("main").contains(document.activeElement))render();
+}
+async function startSync(){
+ const C=window.claude;if(!C||!C.use){setSync("local");return}
+ setSync("connecting");
+ try{
+  const[db,u]=await Promise.all([C.use("db"),C.use("user")]);
+  const id=db&&u?await u.id():null;
+  if(!id){setSync("local");return}
+  const col=db.collection("data/users/"+id);
+  let first=true;const t=setTimeout(()=>setSync("offline"),10000);
+  col.onSnapshot(snap=>{
+   if(snap.metadata.fromCache&&first)return;
+   clearTimeout(t);coll=col;applyRemote(snap,first);first=false;
+   if(!pending.size)setSync("synced");
+  },()=>{clearTimeout(t);coll=null;setSync("offline")});
+ }catch(e){setSync("local")}
+}
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $=id=>document.getElementById(id);
+const nameOf=c=>c.equip||c.dev||"Untitled case";
+
+function score(c){
+ return c.causes.map((x,i)=>{const v=DIMS.map(d=>x.r[d.k]||"");const n=v.filter(s=>s=="n").length,m=v.filter(s=>s=="m").length,y=v.filter(s=>s=="y").length;
+  return {i,t:x.t,n,m,y,blank:4-n-m-y}}).sort((a,b)=>(a.n>0)-(b.n>0)||a.m-b.m||a.blank-b.blank||b.y-a.y);
+}
+function doneSteps(c){
+ if(mode=="quick"){const q=c.q;return [c.safe,!!(c.equip&&c.dev),!!(q.twin||q.when||q.before),!!q.chg,!!q.fixed]}
+ return [c.safe,!!(c.equip&&c.dev),DIMS.some(d=>c.rows[d.k].is),c.causes.some(x=>x.t),!!c.result];
+}
+let view="home",filter="";
+const isDone=c=>c.q.fixed=="yes"||c.result=="confirmed"&&!!c.fix;
+function ago(t){if(!t)return"";const m=Math.round((Date.now()-t)/60000);if(m<1)return"Just now";if(m<60)return m+" min ago";const h=Math.round(m/60);if(h<24)return h+" h ago";if(h<48)return"Yesterday";return new Date(t).toLocaleDateString(undefined,{month:"short",day:"numeric"})}
+function row(c){const done=isDone(c);return `<li><button data-open="${esc(c.id)}"><span class="m">${esc(nameOf(c))}</span><span class="d">${esc(done&&c.q.fixNote?"Fixed: "+c.q.fixNote:c.dev||"No symptom yet")}</span><span class="t"><span class="badge ${c.sample?"":done?"":"wip"}">${c.sample?"Sample":done?"Fixed":"In progress"}</span>${ago(c.updated)}</span></button></li>`}
+function listHTML(){
+ const f=filter.trim().toLowerCase();const m=cases.filter(c=>!f||[c.equip,c.dev,c.q.chgNote,c.q.fixNote].join(" ").toLowerCase().includes(f));
+ const open=m.filter(c=>!isDone(c)),done=m.filter(isDone).slice(0,f?50:15);
+ if(!m.length)return `<p class="empty" style="margin-top:20px">${f?"No cases match that search.":"No cases yet."}</p>`;
+ return `<div class="sec"><h2>In progress</h2><span>${open.length}</span></div>${open.length?`<ul class="list">${open.map(row).join("")}</ul>`:`<p class="empty">Nothing open. Nice.</p>`}
+ <div class="sec"><h2>Fixed</h2><span>${done.length?"Most recent first":""}</span></div>${done.length?`<ul class="list">${done.map(row).join("")}</ul>`:`<p class="empty">Fixed cases show up here, with what fixed them.</p>`}`;
+}
+const homeView=()=>`<button class="pri big" id="bigNew">New problem</button>
+ <details class="how"><summary>The SCOUT method</summary><ol>${SCOUT.map(x=>`<li><span class="ltr">${x[0]}</span><span><b>${x[1]}.</b> ${x[2]}</span></li>`).join("")}</ol></details>
+ <input type="search" style="margin-top:14px" data-search value="${esc(filter)}" placeholder="Search machines, symptoms, fixes" aria-label="Search cases">
+ <div id="list">${listHTML()}</div>`;
+function renderPick(){
+ if(view=="home"&&$("list"))$("list").innerHTML=listHTML();
+}
+function renderBar(){
+ const d=doneSteps(cur);
+ $("stepBar").innerHTML=SCOUT.map(x=>`<b>${x[0]}</b>${x[1].split(" ")[0]}`).map((s,i)=>`<button class="step${d[i]?" done":""}" data-step="${i}" aria-current="${i==step}"><span class="dot"></span>${s}</button>`).join("");
+}
+const ta=(path,val,rows=2,ph="")=>`<textarea data-p="${path}" rows="${rows}" placeholder="${esc(ph)}">${esc(val)}</textarea>`;
+const foot=()=>`<div class="foot"><button data-go="${step-1}" ${step==0?"style=visibility:hidden":""}>Back</button>${step<4?`<button class="pri" data-go="${step+1}">Next: ${SCOUT[step+1][0]+" · "+SCOUT[step+1][1]}</button>`:""}</div>`;
+
+function lookHere(c){
+ const q=c.q,L=[],left=BASICS.filter(b=>!q.basics.includes(b));
+ if(left.length)L.push(["Finish the basics","Still unchecked: "+left.join(", ")+". Rule these out first. They're quick."]);
+ if(q.chg=="yes")L.push(["Start with what changed",(q.chgWhat.length?q.chgWhat.join(", ")+". ":"")+(q.chgNote?q.chgNote+". ":"")+"Most faults trace back to a recent change. Check that work first, or put it back the way it was."]);
+ if(q.chg=="unsure")L.push(["Find out what changed","Check the shift log and recent work orders, ask the last crew who worked on it, and check the PLC or drive for recent edits."]);
+ if(q.twin=="yes")L.push(["Look at what they share","The machine next to it has the same problem, so the cause is probably upstream: supply power, air, network or comms, or the product coming in."]);
+ if(q.twin=="no")L.push(["It's something on this machine","Its twin works fine, so compare the two: settings, wiring, parts. If it's safe, swap in a known-good part from the twin."]);
+ const W={start:["Only at start-up","Look at what only happens at start: inrush and accel current, interlocks and permissives, the start sequence, cold or stiff mechanics."],
+  random:["Comes and goes","Intermittent faults are usually connections: loose terminals, cables that flex, connectors, dirty or misaligned sensors, heat, vibration. Watch the I/O while you wiggle-test, only where it's safe."],
+  always:["Every time","A steady fault is the easy kind. Follow the signal from input to output with a meter and find where it stops."],
+  worse:["Getting worse","Gradual means wear: bearings, belts, chains, contacts, filters. Feel for heat, listen for noise, and plan the replacement before it fails."]};
+ if(W[q.when])L.push(W[q.when]);
+ if(q.before=="yes")L.push(["It's happened before","Pull the last work order for this machine. See what fixed it then, and why it came back."]);
+ L.push(["Split it in half","Still stuck? Meter the signal halfway along its path, at the PLC input or a terminal strip. Good there means the problem is downstream. Bad means upstream. Halve it again."]);
+ return L;
+}
+const segQ=(k,opts,c)=>`<div class="seg" role="group">${opts.map(([v,l])=>`<button data-q="${k}" data-v="q" data-val="${v}" aria-pressed="${c.q[k]==v}">${l}</button>`).join("")}</div>`;
+const hdr=i=>`<div class="hdr"><span class="ltr">${SCOUT[i][0]}</span><h2>${SCOUT[i][1]}</h2></div><p class="lead">${SCOUT[i][2]}</p>`;
+const qviews=[
+ c=>`${hdr(0)}${c.sample?`<p class="tip">This is a sample. Go Home and tap <b>New problem</b> to start your own.</p>`:""}
+ <label class="check"><input type="checkbox" data-p="safe" ${c.safe?"checked":""}><span><b>Locked out and verified zero energy</b>, including stored energy (air, gravity, springs), before any hands-on work.</span></label>
+ <div class="card" style="margin-top:14px"><p class="q">Basics checked<small>Tap each one you've ruled out</small></p><div class="chips">${BASICS.map(t=>`<button data-chip="${esc(t)}" data-list="basics" aria-pressed="${c.q.basics.includes(t)}">${t}</button>`).join("")}</div></div>${foot()}`,
+ c=>`${hdr(1)}<div class="card"><label class="lbl" style="margin-top:0" for="f-equip">Machine</label><input id="f-equip" data-p="equip" value="${esc(c.equip)}" placeholder="e.g. Sorter induct SI-02">
+ <label class="lbl" for="f-dev">What's it doing?</label><p class="hint">One object plus one defect. "PE-221 false jams" beats "sorter's acting up".</p><input id="f-dev" data-p="dev" value="${esc(c.dev)}" placeholder="e.g. False jams on PE-221">
+ <label class="lbl" for="f-code">Fault code or alarm (if any)</label><input id="f-code" data-p="q.code" value="${esc(c.q.code)}" placeholder="e.g. F12, Jam at PE-221"></div>${foot()}`,
+ c=>`${hdr(2)}<div class="card"><p class="q">Does the same machine next to it have this problem?</p>${segQ("twin",[["yes","Yes"],["no","No"],["na","No twin"]],c)}</div>
+ <div class="card"><p class="q">When does it happen?</p>${segQ("when",[["start","Start-up"],["random","Random"],["always","Always"],["worse","Worse"]],c)}</div>
+ <div class="card"><p class="q">Has this happened before?</p>${segQ("before",[["yes","Yes"],["no","No"]],c)}</div>${foot()}`,
+ c=>{const q=c.q;return `${hdr(3)}<div class="card"><p class="q">Did anything change recently?</p>${segQ("chg",[["yes","Yes"],["no","No"],["unsure","Not sure"]],c)}
+ ${q.chg=="yes"?`<div class="chips">${CHG.map(t=>`<button data-chip="${esc(t)}" data-list="chgWhat" aria-pressed="${q.chgWhat.includes(t)}">${t}</button>`).join("")}</div><input style="margin-top:10px" data-p="q.chgNote" value="${esc(q.chgNote)}" placeholder="What changed? (optional)">`:""}
+ ${q.chg=="no"?`<p class="tip" style="margin:12px 0 0">Look harder before you rule it out: shift log, recent work orders, PLC or drive edit history. Nearly every new fault has a change behind it.</p>`:""}</div>${foot()}`},
+ c=>{const q=c.q;return `${hdr(4)}<div class="card go"><h3>Look here first</h3><ol class="look">${lookHere(c).map(([h,t])=>`<li><b>${h}</b>${esc(t)}</li>`).join("")}</ol></div>
+ <div class="card"><label class="lbl" style="margin-top:0" for="f-test">What did you check?</label><input id="f-test" data-p="q.tested" value="${esc(q.tested)}" placeholder="e.g. Metered 24 V at PE-221, good">
+ <p class="q" style="margin-top:16px">Fixed it?</p>${segQ("fixed",[["yes","Yes"],["no","Not yet"]],c)}
+ ${q.fixed=="yes"?`<label class="lbl">What fixed it?</label><input data-p="q.fixNote" value="${esc(q.fixNote)}" placeholder="One line for the next person">`:""}
+ ${q.fixed=="no"?`<p class="tip" style="margin:12px 0 0">Hand it off. Copy the report for your engineer, or switch to <b>Advanced</b> for the full analysis.</p>`:""}
+ <div class="foot" style="justify-content:flex-start"><button class="pri" id="copyBtn">Copy report</button><span id="copied" class="note" aria-live="polite"></span></div></div>${foot()}`}
+];
+const views=[
+ c=>qviews[0](c),
+ c=>qviews[1](c),
+ c=>`${hdr(2)}<p class="tip">Fill in what the problem <b>is</b> and, beside it, what it could be but <b>isn't</b>. Then ask what's different about the IS.</p>
+ ${DIMS.map(d=>{const r=c.rows[d.k];return `<div class="card"><h3>${d.n}</h3>
+  <div class="pair"><div><label class="lbl">Is</label><p class="hint">${d.is}</p>${ta(`rows.${d.k}.is`,r.is)}</div>
+  <div><label class="lbl">Is not</label><p class="hint">${d.not}</p>${ta(`rows.${d.k}.not`,r.not)}</div></div>
+  <label class="lbl">What's different about the IS?</label>${ta(`rows.${d.k}.dist`,r.dist)}</div>`}).join("")}
+ ${foot()}`,
+ c=>`${hdr(3)}<p class="tip">For each difference you found, ask what changed in or around it.</p>
+ ${DIMS.map(d=>{const r=c.rows[d.k];return `<div class="card"><h3>${d.n}</h3><p class="hint"><b>Difference:</b> ${r.dist?esc(r.dist):"None noted on the O step yet."}</p><label class="lbl">What changed in or around it?</label>${ta(`rows.${d.k}.chg`,r.chg)}</div>`}).join("")}
+ <div class="card"><h3>Possible causes</h3><p class="hint">Turn each change into a cause. A good cause explains why the problem shows up in the IS column and not the IS NOT column.</p><div id="causeList">${c.causes.map((x,i)=>`<div class="cause"><input data-p="causes.${i}.t" value="${esc(x.t)}" aria-label="Cause ${i+1}"><button data-del="${i}" aria-label="Remove cause ${i+1}">✕</button></div>`).join("")||`<p class="empty">No causes yet.</p>`}</div>
+ <form id="addForm" class="cause" style="margin-top:12px"><input id="newCause" placeholder="Add a possible cause"><button class="pri">Add</button></form></div>
+ ${foot()}`,
+ c=>{const s=score(c);const lead=s.find(x=>x.n==0&&x.blank<4);
+ return `${hdr(4)}<p class="tip">Test each cause against every is / is not pair. If it can't explain one, it's out. The cause that survives with the fewest assumptions is most probable. Then verify it before you change parts.</p>
+ ${c.causes.length?`<div class="card"><h3>Ranking</h3><ol class="rank">${s.map(x=>`<li><span class="badge${lead&&x.i==lead.i?" top":""}">${x.n?"Ruled out":lead&&x.i==lead.i?"Most probable":x.blank==4?"Not tested":x.m?x.m+" assumption"+(x.m>1?"s":""):"Explains all"}</span><span class="${x.n?"out":""}">${esc(x.t||"Untitled cause")}</span></li>`).join("")}</ol></div>
+ ${c.causes.map((x,i)=>`<div class="card${lead&&lead.i==i?" lead-cause":""}"><h3>${esc(x.t||"Untitled cause")}</h3>
+  ${DIMS.map(d=>`<div class="trow"><b>${d.n}</b><div class="seg" role="group" aria-label="${d.n}">${[["y","Explains"],["m","Only if…"],["n","Doesn't"]].map(([v,l])=>`<button data-test="${i}|${d.k}" data-v="${v}" aria-pressed="${x.r[d.k]==v}">${l}</button>`).join("")}</div></div>`).join("")}
+  <label class="lbl">Assumptions ("only if…")</label>${ta(`causes.${i}.a`,x.a,2,"What would have to be true for this cause to explain it?")}</div>`).join("")}`
+ :`<div class="card"><p class="empty">Add causes on the U step first.</p></div>`}
+ 
+ <div class="card"><h3>Most probable cause</h3><p>${lead?esc(lead.t):`<span class="empty">Not decided yet. Test your causes first.</span>`}</p>
+ <label class="lbl">How you'll verify it</label><p class="hint">Check a log, swap a known-good part, restore a setting, measure it. Pick the quickest check that would prove it.</p>${ta("verify",c.verify,3)}
+ <label class="lbl">Result</label><div class="seg" role="group" aria-label="Result">${[["confirmed","Confirmed"],["pending","Pending"],["no","Not it"]].map(([v,l])=>`<button data-res="${v}" data-v="${v=="confirmed"?"y":v=="pending"?"m":"n"}" aria-pressed="${c.result==v}">${l}</button>`).join("")}</div>
+ ${c.result=="no"?`<p class="tip" style="margin-top:12px">Not it. That's useful too. Go back to O and U and look for a difference or change you missed.</p>`:""}</div>
+ <div class="card"><label class="lbl" style="margin-top:0">Corrective action</label>${ta("fix",c.fix,2,"What you did to fix it")}
+ <label class="lbl">Prevent it coming back</label>${ta("prevent",c.prevent,2,"PM task, MOC for parameter changes, spare stocked, training…")}</div>
+ <div class="card"><h3>Report</h3><p class="hint">Paste into a work order, email or shift log.</p><pre id="rep">${esc(report(c))}</pre>
+ <div class="foot" style="justify-content:flex-start"><button class="pri" id="copyBtn">Copy report</button><span id="copied" class="note" aria-live="polite"></span></div></div>
+ ${foot()}`}
+];
+function report(c){
+ const s=score(c),lead=s.find(x=>x.n==0&&x.blank<4);
+ const q=c.q,lab={yes:"Yes",no:"No",unsure:"Not sure",na:"No twin",start:"Start-up",random:"Random",always:"Always",worse:"Getting worse"};
+ const L=[`TROUBLESHOOTING REPORT`,`Equipment: ${c.equip||"-"}`,`Problem: ${c.dev||"-"}`,`Made safe: ${c.safe?"Yes":"No"}`];
+ if(mode=="quick"){
+  L[0]="SCOUT TROUBLESHOOTING REPORT";
+  L.push(`Basics ruled out: ${q.basics.join(", ")||"-"}`,`Fault code: ${q.code||"-"}`,``,`OBSERVE & COMPARE`);
+  L.push(`Twin machine has it too: ${lab[q.twin]||"-"}`,`When: ${lab[q.when]||"-"}`,`Happened before: ${lab[q.before]||"-"}`,``,`UNCOVER CHANGES`);
+  L.push(`Recent change: ${lab[q.chg]||"-"}${q.chgWhat.length?" ("+q.chgWhat.join(", ")+")":""}${q.chgNote?" - "+q.chgNote:""}`,``,`TEST & TRACK - look here first`);
+  lookHere(c).forEach(([h,t],i)=>L.push(`${i+1}. ${h}: ${t}`));
+  L.push(``,`Checked: ${q.tested||"-"}`,`Fixed: ${q.fixed=="yes"?"Yes":q.fixed=="no"?"Not yet":"-"}${q.fixNote?" - "+q.fixNote:""}`);
+  return L.join("\n");
+ }
+ L[0]="SCOUT TROUBLESHOOTING REPORT (ADVANCED)";L.push(`Basics ruled out: ${q.basics.join(", ")||"-"}`,`Fault code: ${q.code||"-"}`,``,`OBSERVE & COMPARE (is / is not)`);
+ DIMS.forEach(d=>{const r=c.rows[d.k];if(r.is||r.not)L.push(`${d.n}: IS ${r.is||"-"} | IS NOT ${r.not||"-"}`);if(r.dist)L.push(`  Difference: ${r.dist}`);if(r.chg)L.push(`  Change: ${r.chg}`)});
+ L.push(``,`UNCOVER CHANGES / CAUSES TESTED`);s.forEach(x=>L.push(`- ${x.t||"Untitled"}: ${x.n?"ruled out":x.blank==4?"not tested":x.m?x.m+" assumption(s)":"explains all"}`));
+ L.push(``,`Most probable: ${lead?lead.t:"-"}`,`Verify: ${c.verify||"-"}`,`Result: ${({confirmed:"Confirmed",pending:"Pending",no:"Not it"})[c.result]||"-"}`,`Corrective action: ${c.fix||"-"}`,`Prevention: ${c.prevent||"-"}`);
+ return L.join("\n");
+}
+function render(focusTop){
+ document.body.classList.toggle("quick",mode=="quick");document.body.classList.toggle("home",view=="home");
+ $("mQuick").setAttribute("aria-pressed",mode=="quick");$("mDeep").setAttribute("aria-pressed",mode=="deep");
+ renderBar();$("main").innerHTML=`<section>${view=="home"?homeView():mode=="quick"?qviews[step](cur):views[step](cur)}</section>`;
+ if(focusTop)window.scrollTo({top:0});
+}
+function setPath(p,v){const k=p.split(".");let o=cur;for(let i=0;i<k.length-1;i++)o=o[k[i]];o[k[k.length-1]]=v}
+const keepScroll=()=>{const y=window.scrollY;render();window.scrollTo({top:y})};
+$("main").addEventListener("input",e=>{if(e.target.dataset.search!=null){filter=e.target.value;renderPick();return}const p=e.target.dataset.p;if(!p)return;setPath(p,e.target.type=="checkbox"?e.target.checked:e.target.value);save();renderBar();
+ if(p=="equip"||p=="dev")renderPick();
+ if($("rep"))$("rep").textContent=report(cur)});
+$("main").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;
+ if(b.dataset.open){cur=cases.find(c=>c.id==b.dataset.open)||cur;view="case";step=0;render(true);return}
+ if(b.id=="bigNew"){$("newBtn").click();return}
+ if(b.dataset.go!=null){step=+b.dataset.go;render(true)}
+ else if(b.dataset.q){const k=b.dataset.q,v=b.dataset.val;cur.q[k]=cur.q[k]==v?"":v;save();keepScroll()}
+ else if(b.dataset.chip){const a=cur.q[b.dataset.list],t=b.dataset.chip,i=a.indexOf(t);i<0?a.push(t):a.splice(i,1);save();keepScroll()}
+ else if(b.dataset.del!=null){cur.causes.splice(+b.dataset.del,1);save();render()}
+ else if(b.dataset.test){const[i,k]=b.dataset.test.split("|");const r=cur.causes[i].r;r[k]=r[k]==b.dataset.v?"":b.dataset.v;save();keepScroll()}
+ else if(b.dataset.res){cur.result=cur.result==b.dataset.res?"":b.dataset.res;save();keepScroll()}
+ else if(b.id=="copyBtn"){try{await navigator.clipboard.writeText(report(cur));$("copied").textContent="Copied."}catch(err){let pre=$("rep");if(!pre){pre=document.createElement("pre");pre.id="rep";pre.textContent=report(cur);b.parentElement.after(pre)}const r=document.createRange();r.selectNodeContents(pre);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);$("copied").textContent="Selected. Long-press to copy."}}
+});
+$("main").addEventListener("submit",e=>{if(e.target.id!="addForm")return;e.preventDefault();const v=$("newCause").value.trim();if(!v)return;cur.causes.push({t:v,r:{},a:""});save();render();$("newCause").focus()});
+$("stepBar").addEventListener("click",e=>{const b=e.target.closest("[data-step]");if(b){step=+b.dataset.step;render(true)}});
+const setMode=m=>{mode=m;step=0;try{localStorage.setItem(KEY+"-mode",m)}catch(e){}render(true)};
+$("mQuick").addEventListener("click",()=>setMode("quick"));
+$("mDeep").addEventListener("click",()=>setMode("deep"));
+$("homeBtn").addEventListener("click",()=>{view="home";render(true)});
+$("newBtn").addEventListener("click",()=>{view="case";cur=blank();cases.unshift(cur);save();step=0;render(true);$("f-equip")?.focus()});
+$("delBtn").addEventListener("click",()=>{$("dlgMsg").textContent=`Delete "${nameOf(cur)}"? This can't be undone.`;try{$("dlg").showModal()}catch(e){}});
+$("dlgNo").addEventListener("click",()=>$("dlg").close());
+$("dlgYes").addEventListener("click",()=>{$("dlg").close();const id=cur.id;cases=cases.filter(c=>c!==cur);removeRemote(id);cur=cases[0]||blank();cache();step=0;view="home";render(true)});
+setSync("local");render();startSync();
+}
+</script>
+</body>
+</html>
