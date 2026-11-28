@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SCOUT Troubleshooting Coach</title>
+<script src="config.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -83,6 +84,8 @@ details.how{background:var(--panel);border:1px solid var(--line);border-radius:1
 details.how summary{cursor:pointer;font:600 19px "Barlow Condensed";min-height:28px}
 .how ol{margin:10px 0 2px;padding:0;list-style:none}.how li{display:flex;gap:12px;align-items:flex-start;padding:6px 0}
 .how .ltr{width:32px;height:32px;font-size:20px;margin:0}
+.card.co{margin:0 0 14px}.corow{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.ro{opacity:.85}
 .big{width:100%;min-height:64px;font-size:24px;margin-bottom:18px}
 .sec{display:flex;justify-content:space-between;align-items:baseline;margin:22px 0 8px}
 .sec h2{font-size:24px;margin:0}.sec span{color:var(--mute);font-size:14px}
@@ -154,51 +157,73 @@ const sample=()=>({id:"sample",sample:true,q:{basics:["Power and breakers","Fuse
  {t:"New belt over-tensioned",r:{what:"y",where:"m",when:"y",extent:"m"},a:"Only if the extra drag shows mostly while starting, not at run speed"},
  {t:"Motor bearing failing",r:{what:"y",where:"m",when:"n",extent:"n"},a:"Doesn't explain a sudden start on Tuesday"}],
  verify:"Check the drive's parameter change log. Set accel back to 3.0 s, run one shift and count F12 trips. Check belt tension against spec while it's locked out.",
- result:"pending",fix:"",prevent:""});
+ result:"pending",fix:"",prevent:"",updated:Date.now()-50*60000});
+const ALLB=["Power and breakers","Fuses","Air pressure","E-stops reset","Guards and doors closed","Fault history on HMI or drive"];
+const sampleQ=o=>Object.assign(Q0(),o);
+const samples=()=>[sample(),
+ {id:"sample-pe221",sample:true,equip:"Sorter induct SI-02, photo eye PE-221",dev:"False jams on PE-221; line stops 10 to 15 times a shift",safe:true,updated:Date.now()-5*3600000,
+  q:sampleQ({basics:ALLB.slice(),code:"JAM PE-221",twin:"no",when:"random",before:"no",chg:"no",tested:"Watched the PE-221 input on the PLC while flexing the cable. The input dropped out at TB3.",fixed:"yes",fixNote:"Re-terminated a loose wire at TB3-14. Wiggle test clean, no jams for a full shift."})},
+ {id:"sample-sp01",sample:true,equip:"Spiral conveyor SP-01 drive motor",dev:"Motor running hot (165 °F) and getting louder over two weeks",safe:true,updated:Date.now()-26*3600000,
+  q:sampleQ({basics:["Power and breakers","Fuses","Fault history on HMI or drive"],twin:"no",when:"worse",before:"yes",chg:"no",tested:"Current normal at 6.1 A (FLA 7.2 A). Noise is coming from the drive-end bearing."})},
+ {id:"sample-dv07",sample:true,equip:"Sortation divert DV-07 (pneumatic)",dev:"Divert fires slow; cartons miss the lane on long runs",safe:true,updated:Date.now()-3*86400000,
+  q:sampleQ({basics:["Power and breakers","E-stops reset","Guards and doors closed","Fault history on HMI or drive"],twin:"no",when:"worse",before:"no",chg:"yes",chgWhat:["Maintenance or PM done"],chgNote:"Quarterly PM on the air prep unit on Monday",tested:"Gauge at the DV-07 regulator read 45 psi. Spec is 80 psi.",fixed:"yes",fixNote:"Regulator was turned down during the PM. Reset to 80 psi and locked it. Added a pressure check to the PM sheet."})},
+ {id:"sample-ac12",sample:true,equip:"Accumulation conveyor AC-12, zone 4",dev:"All four zone 4 photo eyes dead; zone won't accumulate",safe:true,updated:Date.now()-6*86400000,
+  q:sampleQ({basics:["Power and breakers","E-stops reset","Fault history on HMI or drive"],code:"I/O fault, slot 6",twin:"no",when:"always",before:"yes",chg:"unsure",tested:"24 VDC good at the power supply, 0 V at the zone 4 terminal strip. Split the path at the fuse block.",fixed:"yes",fixNote:"Blown 2 A fuse F4-6 on the 24 VDC branch. A pinched sensor cable was shorting it. Replaced the cable and the fuse."})}
+].map(norm);
 
 const norm=c=>{c.q=Object.assign(Q0(),c.q||{});c.rows=c.rows||blank().rows;DIMS.forEach(d=>c.rows[d.k]=Object.assign({is:"",not:"",dist:"",chg:""},c.rows[d.k]||{}));c.causes=(c.causes||[]).map(x=>({t:x.t||"",r:x.r||{},a:x.a||""}));return c};
 let cases=[],cur=null,step=0,mode="quick";
 try{cases=(JSON.parse(localStorage.getItem(KEY))||[]).map(norm)}catch(e){cases=[]}
 try{mode=localStorage.getItem(KEY+"-mode")||"quick"}catch(e){}
-if(!cases.length)cases=[sample()];
+if(!cases.length)cases=samples();
+else if(cases.every(c=>c.sample)){const have=new Set(cases.map(c=>c.id));cases=cases.concat(samples().filter(x=>!have.has(x.id)))}
+cases.sort((a,b)=>(b.updated||0)-(a.updated||0));
 cur=cases[0];
-/* ---- sync: each person's cases live privately at data/users/<id>/<caseId> ---- */
-let coll=null;const timers={},pending=new Set(),writing={};
+/* ---- sync backends ----
+   Claude artifact: each person's cases live privately at data/users/<id>/<caseId>.
+   Company (Supabase, when config.js is filled in): cases shared within one company workspace,
+   enforced by row-level security in the database. */
+let remote=null,co=null,sb=null,chan=null,ckey=KEY;const timers={},pending=new Set(),writing={};
+const auth={state:"off",email:"",msg:"",busy:false,list:[]};
+const CFG=window.SCOUT_CONFIG||{};
 const SYNC={local:"Saved on this device",connecting:"Connecting…",saving:"Saving…",synced:"Synced",offline:"Can't reach sync. Saved on this device"};
-function setSync(s){const el=$("sync");if(el){el.dataset.s=s;el.textContent=SYNC[s]}}
-const cache=()=>{try{localStorage.setItem(KEY,JSON.stringify(cases))}catch(e){}};
-function save(c=cur){c.updated=Date.now();cache();if(coll)queue(c.id)}
+function setSync(s){const el=$("sync");if(el){el.dataset.s=s;el.textContent=(co?co.name+" · ":"")+SYNC[s]}}
+const load=k=>{try{return (JSON.parse(localStorage.getItem(k))||[]).map(norm)}catch(e){return[]}};
+const cache=()=>{try{localStorage.setItem(ckey,JSON.stringify(cases))}catch(e){}};
+const canEdit=c=>!co||co.role!="tech"||!c._author||c._author==co.me;
+const clean=c=>{const o={};for(const k in c)if(k[0]!="_")o[k]=c[k];return JSON.parse(JSON.stringify(o))};
+function save(c=cur){if(!canEdit(c))return;c.updated=Date.now();cache();if(remote)queue(c.id)}
 function queue(id){pending.add(id);setSync("saving");clearTimeout(timers[id]);timers[id]=setTimeout(()=>flush(id),700)}
 async function flush(id,retry){
  timers[id]=null;
  if(writing[id]){timers[id]=setTimeout(()=>flush(id),400);return}
- const c=cases.find(x=>x.id==id);if(!c){pending.delete(id);return}
+ const c=cases.find(x=>x.id==id),r=remote;if(!c||!r){pending.delete(id);return}
  writing[id]=true;
- try{await coll.doc(id).set(JSON.parse(JSON.stringify(c)));if(!timers[id])pending.delete(id)}
- catch(e){if(e&&e.code=="unavailable"&&!retry){writing[id]=false;setTimeout(()=>flush(id,true),800+Math.random()*800);return}setSync("offline")}
+ try{await r.set(clean(c));if(!timers[id])pending.delete(id)}
+ catch(e){if(!retry){writing[id]=false;setTimeout(()=>flush(id,true),800+Math.random()*800);return}setSync("offline")}
  writing[id]=false;
  if(!pending.size&&$("sync").dataset.s!="offline")setSync("synced");
 }
-function removeRemote(id){clearTimeout(timers[id]);pending.delete(id);if(coll)coll.doc(id).delete().catch(()=>setSync("offline"))}
-function applyRemote(snap,first){
+function removeRemote(id){clearTimeout(timers[id]);pending.delete(id);if(remote)remote.del(id).catch(()=>setSync("offline"))}
+/* changes: [{type:"upsert"|"remove", id, data, author}] */
+function merge(changes,opt={}){
  let changedCur=false;
- for(const ch of snap.docChanges()){
-  const id=ch.doc.id,i=cases.findIndex(c=>c.id==id);
+ for(const ch of changes){
+  const id=ch.id,i=cases.findIndex(c=>c.id==id);
   if(pending.has(id))continue;
-  if(ch.type=="removed"){if(i>=0){cases.splice(i,1);if(cur.id==id)changedCur=true}continue}
-  const r=norm(JSON.parse(JSON.stringify(ch.doc.data()||{})));r.id=id;
+  if(ch.type=="remove"){if(i>=0){cases.splice(i,1);if(cur.id==id)changedCur=true}continue}
+  const r=norm(JSON.parse(JSON.stringify(ch.data||{})));r.id=id;if(ch.author)r._author=ch.author;
   if(i<0)cases.push(r);
-  else if((r.updated||0)>(cases[i].updated||0)){if(cases[i]===cur)changedCur=true;cases[i]=r}
+  else if((r.updated||0)>(cases[i].updated||0)||(ch.author&&!cases[i]._author)){if(cases[i]===cur)changedCur=true;cases[i]=r}
  }
- if(first){
-  const remote=new Set(snap.docs.map(d=>d.id));
-  const ups=cases.filter(c=>!remote.has(c.id)&&c.id!="sample");
-  if(!snap.empty)cases=cases.filter(c=>c.id!="sample"||remote.has("sample"));
+ if(opt.first&&opt.migrate){
+  const ups=cases.filter(c=>!opt.remoteIds.has(c.id)&&!c.sample);
+  if(opt.remoteIds.size)cases=cases.filter(c=>!c.sample||opt.remoteIds.has(c.id));
   setTimeout(()=>ups.forEach(c=>queue(c.id)),0);
  }
  cases.sort((a,b)=>(b.updated||0)-(a.updated||0));
- if(!cases.length)cases=[sample()];
- if(!cases.includes(cur)){const k=cases.find(c=>c.id==cur.id);if(!k&&view=="case")view="home";cur=k||cases[0];changedCur=true}
+ if(!cases.length&&!co)cases=samples();
+ if(!cases.includes(cur)){const k=cases.find(c=>c.id==cur.id);if(!k&&view=="case")view="home";cur=k||cases[0]||blank();changedCur=true}
  cache();renderPick();
  if(changedCur&&view=="case"&&!$("main").contains(document.activeElement))render();
 }
@@ -213,10 +238,91 @@ async function startSync(){
   let first=true;const t=setTimeout(()=>setSync("offline"),10000);
   col.onSnapshot(snap=>{
    if(snap.metadata.fromCache&&first)return;
-   clearTimeout(t);coll=col;applyRemote(snap,first);first=false;
-   if(!pending.size)setSync("synced");
-  },()=>{clearTimeout(t);coll=null;setSync("offline")});
+   clearTimeout(t);remote={set:c=>col.doc(c.id).set(c),del:id=>col.doc(id).delete()};
+   merge(snap.docChanges().map(ch=>({type:ch.type=="removed"?"remove":"upsert",id:ch.doc.id,data:ch.doc.data()})),{first,migrate:true,remoteIds:new Set(snap.docs.map(d=>d.id))});
+   first=false;if(!pending.size)setSync("synced");
+  },()=>{clearTimeout(t);remote=null;setSync("offline")});
  }catch(e){setSync("local")}
+}
+/* ---- company workspaces (Supabase) ---- */
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=no;document.head.appendChild(s);setTimeout(no,15000)})}
+async function startCompany(){
+ if(!CFG.supabaseUrl||!CFG.supabaseAnonKey)return false;
+ auth.state="out";
+ try{
+  if(!window.supabase)await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js");
+  sb=window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseAnonKey);
+  const{data}=await sb.auth.getSession();
+  if(data&&data.session)await enterCompany(data.session.user);else renderPick();
+ }catch(e){auth.msg="Couldn't reach company sign-in. Your cases are saved on this device.";renderPick()}
+ return true;
+}
+async function enterCompany(user,pick){
+ auth.busy=true;auth.email=user.email||auth.email;
+ try{
+  await sb.rpc("join_my_company");
+  const{data:mem,error}=await sb.from("members").select("company_id,role,companies(name)").eq("user_id",user.id);
+  if(error)throw error;
+  auth.list=(mem||[]).map(m=>({id:m.company_id,role:m.role,name:(m.companies&&m.companies.name)||"Company"}));
+  if(!auth.list.length){auth.state="nocompany";auth.busy=false;renderPick();return}
+  let saved;try{saved=pick||localStorage.getItem(KEY+"-company")}catch(e){}
+  const m=auth.list.find(x=>x.id==saved)||auth.list[0];
+  try{localStorage.setItem(KEY+"-company",m.id)}catch(e){}
+  leaveCompany(true);
+  co={id:m.id,name:m.name,role:m.role,me:user.id,names:{}};
+  const{data:ms}=await sb.from("members").select("user_id,email").eq("company_id",co.id);
+  (ms||[]).forEach(x=>co.names[x.user_id]=String(x.email||"").split("@")[0]);
+  ckey=KEY+"-co-"+co.id;cases=load(ckey);cur=cases[0]||blank();view="home";
+  remote={
+   set:async c=>{const{error}=await sb.from("cases").upsert({company_id:co.id,id:c.id,data:c},{onConflict:"company_id,id"});if(error)throw error},
+   del:async id=>{const{error}=await sb.from("cases").delete().eq("company_id",co.id).eq("id",id);if(error)throw error}};
+  auth.state="in";auth.msg="";setSync("connecting");render(true);
+  const{data:rows,error:e2}=await sb.from("cases").select("id,author_id,data").eq("company_id",co.id).order("updated_at",{ascending:false}).limit(1000);
+  if(e2)throw e2;
+  const ids=new Set((rows||[]).map(r=>r.id));
+  merge([...(rows||[]).map(r=>({type:"upsert",id:r.id,data:r.data,author:r.author_id})),...cases.filter(c=>!ids.has(c.id)&&c._author).map(c=>({type:"remove",id:c.id}))]);
+  setSync("synced");
+  chan=sb.channel("cases-"+co.id).on("postgres_changes",{event:"*",schema:"public",table:"cases",filter:"company_id=eq."+co.id},p=>{
+   if(p.eventType=="DELETE"){if(p.old&&p.old.id)merge([{type:"remove",id:p.old.id}])}
+   else if(p.new)merge([{type:"upsert",id:p.new.id,data:p.new.data,author:p.new.author_id}]);
+  }).subscribe(s=>{if(s=="CHANNEL_ERROR"||s=="TIMED_OUT")setSync("offline")});
+ }catch(e){auth.msg="Signed in, but couldn't load your company's cases. Check your connection.";setSync("offline")}
+ auth.busy=false;renderPick();
+}
+function leaveCompany(keepAuth){
+ if(chan){try{sb.removeChannel(chan)}catch(e){}chan=null}
+ Object.keys(timers).forEach(k=>clearTimeout(timers[k]));pending.clear();
+ remote=null;co=null;ckey=KEY;
+ if(!keepAuth){cases=load(KEY);if(!cases.length)cases=samples();cur=cases[0];view="home";auth.state="out";auth.list=[];setSync("local");render(true)}
+}
+async function refreshRole(){
+ if(!co||!sb)return false;
+ try{const{data}=await sb.from("members").select("role").eq("company_id",co.id).eq("user_id",co.me);
+  const role=data&&data[0]&&data[0].role;if(role&&role!=co.role){co.role=role;const m=auth.list.find(x=>x.id==co.id);if(m)m.role=role;return true}}catch(e){}
+ return false;
+}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState=="visible")refreshRole().then(ch=>{if(ch&&!$("main").contains(document.activeElement))render()})});
+async function signOut(){
+ try{await sb.auth.signOut()}catch(e){}
+ leaveCompany(false);
+ try{Object.keys(localStorage).filter(k=>k.startsWith(KEY+"-co-")||k==KEY+"-company").forEach(k=>localStorage.removeItem(k))}catch(e){}
+}
+async function sendCode(email){
+ email=String(email||"").trim().toLowerCase();
+ if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){auth.msg="Enter your work email address.";renderPick();return}
+ auth.busy=true;auth.msg="";renderPick();
+ const{error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true}});
+ auth.busy=false;
+ if(error){auth.msg="Couldn't send the code. "+(error.message||"Try again in a minute.")}else{auth.email=email;auth.state="code"}
+ renderPick();
+}
+async function verifyCode(code){
+ code=String(code||"").replace(/\D/g,"");
+ if(code.length<6){auth.msg="Enter the code from the email.";renderPick();return}
+ auth.busy=true;auth.msg="";renderPick();
+ const{data,error}=await sb.auth.verifyOtp({email:auth.email,token:code,type:"email"});
+ if(error||!data||!data.user){auth.busy=false;auth.msg="That code didn't work. Check it, or send a new one.";renderPick();return}
+ await enterCompany(data.user);
 }
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const $=id=>document.getElementById(id);
@@ -233,7 +339,7 @@ function doneSteps(c){
 let view="home",filter="";
 const isDone=c=>c.q.fixed=="yes"||c.result=="confirmed"&&!!c.fix;
 function ago(t){if(!t)return"";const m=Math.round((Date.now()-t)/60000);if(m<1)return"Just now";if(m<60)return m+" min ago";const h=Math.round(m/60);if(h<24)return h+" h ago";if(h<48)return"Yesterday";return new Date(t).toLocaleDateString(undefined,{month:"short",day:"numeric"})}
-function row(c){const done=isDone(c);return `<li><button data-open="${esc(c.id)}"><span class="m">${esc(nameOf(c))}</span><span class="d">${esc(done&&c.q.fixNote?"Fixed: "+c.q.fixNote:c.dev||"No symptom yet")}</span><span class="t"><span class="badge ${c.sample?"":done?"":"wip"}">${c.sample?"Sample":done?"Fixed":"In progress"}</span>${ago(c.updated)}</span></button></li>`}
+function row(c){const done=isDone(c);return `<li><button data-open="${esc(c.id)}"><span class="m">${esc(nameOf(c))}</span><span class="d">${esc(done&&c.q.fixNote?"Fixed: "+c.q.fixNote:c.dev||"No symptom yet")}</span><span class="t"><span class="badge ${c.sample?"":done?"":"wip"}">${c.sample?"Sample":done?"Fixed":"In progress"}</span>${ago(c.updated)}${co&&c._author&&co.names[c._author]?" · "+esc(co.names[c._author]):""}</span></button></li>`}
 function listHTML(){
  const f=filter.trim().toLowerCase();const m=cases.filter(c=>!f||[c.equip,c.dev,c.q.chgNote,c.q.fixNote].join(" ").toLowerCase().includes(f));
  const open=m.filter(c=>!isDone(c)),done=m.filter(isDone).slice(0,f?50:15);
@@ -241,11 +347,27 @@ function listHTML(){
  return `<div class="sec"><h2>In progress</h2><span>${open.length}</span></div>${open.length?`<ul class="list">${open.map(row).join("")}</ul>`:`<p class="empty">Nothing open. Nice.</p>`}
  <div class="sec"><h2>Fixed</h2><span>${done.length?"Most recent first":""}</span></div>${done.length?`<ul class="list">${done.map(row).join("")}</ul>`:`<p class="empty">Fixed cases show up here, with what fixed them.</p>`}`;
 }
+const ROLE={tech:"Tech",lead:"Lead",admin:"Admin"};
+function authCard(){
+ if(auth.state=="off")return "";
+ const msg=auth.msg?`<p class="tip" style="margin:10px 0 0">${esc(auth.msg)}</p>`:"",dis=auth.busy?" disabled":"";
+ if(auth.state=="in"&&co)return `<div class="card co"><div class="corow"><span><b>${esc(co.name)}</b><br><span class="hint">${esc(auth.email)} · ${ROLE[co.role]||""}</span></span><button id="coOut">Sign out</button></div>
+  ${auth.list.length>1?`<label class="lbl" for="coPick">Workspace</label><select id="coPick">${auth.list.map(x=>`<option value="${esc(x.id)}"${x.id==co.id?" selected":""}>${esc(x.name)}</option>`).join("")}</select>`:""}${msg}</div>`;
+ if(auth.state=="nocompany")return `<div class="card co"><h3>No company workspace yet</h3><p class="hint">${esc(auth.email)} isn't linked to a company. Ask your SCOUT admin to invite you, then sign in again. Until then, cases save on this device.</p><button id="coOut">Sign out</button>${msg}</div>`;
+ if(auth.state=="code")return `<form class="card co" id="coForm" data-step="code"><h3>Check your email</h3><p class="hint">We sent a code to ${esc(auth.email)}.</p>
+  <label class="lbl" for="coCode">Code</label><input id="coCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="6-digit code">
+  <div class="foot" style="justify-content:flex-start"><button class="pri"${dis}>${auth.busy?"Checking…":"Sign in"}</button><button type="button" id="coBack">Use a different email</button></div>${msg}</form>`;
+ return `<form class="card co" id="coForm" data-step="email"><h3>Company sign-in</h3><p class="hint">Sign in with your work email to share cases with your coworkers. Only people in your company can see them.</p>
+  <label class="lbl" for="coEmail">Work email</label><input id="coEmail" type="email" autocomplete="email" value="${esc(auth.email)}" placeholder="you@company.com">
+  <div class="foot" style="justify-content:flex-start"><button class="pri"${dis}>${auth.busy?"Sending…":"Email me a code"}</button></div>${msg}</form>`;
+}
 const homeView=()=>`<button class="pri big" id="bigNew">New problem</button>
+ <div id="authBox">${authCard()}</div>
  <details class="how"><summary>The SCOUT method</summary><ol>${SCOUT.map(x=>`<li><span class="ltr">${x[0]}</span><span><b>${x[1]}.</b> ${x[2]}</span></li>`).join("")}</ol></details>
  <input type="search" style="margin-top:14px" data-search value="${esc(filter)}" placeholder="Search machines, symptoms, fixes" aria-label="Search cases">
  <div id="list">${listHTML()}</div>`;
 function renderPick(){
+ if(view=="home"&&$("authBox")&&!$("authBox").contains(document.activeElement))$("authBox").innerHTML=authCard();
  if(view=="home"&&$("list"))$("list").innerHTML=listHTML();
 }
 function renderBar(){
@@ -347,7 +469,10 @@ function report(c){
 function render(focusTop){
  document.body.classList.toggle("quick",mode=="quick");document.body.classList.toggle("home",view=="home");
  $("mQuick").setAttribute("aria-pressed",mode=="quick");$("mDeep").setAttribute("aria-pressed",mode=="deep");
- renderBar();$("main").innerHTML=`<section>${view=="home"?homeView():mode=="quick"?qviews[step](cur):views[step](cur)}</section>`;
+ renderBar();const ro=view=="case"&&!canEdit(cur);
+ $("delBtn").style.display=ro?"none":"";
+ $("main").innerHTML=`<section${ro?' class="ro"':""}>${ro?`<p class="tip">Logged by ${esc(co.names[cur._author]||"a coworker")}. You can read it and copy the report. Only they or a lead can change it.</p>`:""}${view=="home"?homeView():mode=="quick"?qviews[step](cur):views[step](cur)}</section>`;
+ if(ro){$("main").querySelectorAll("input,textarea,[data-q],[data-chip],[data-test],[data-res],[data-del]").forEach(el=>el.disabled=true);const f=$("addForm");if(f)f.style.display="none"}
  if(focusTop)window.scrollTo({top:0});
 }
 function setPath(p,v){const k=p.split(".");let o=cur;for(let i=0;i<k.length-1;i++)o=o[k[i]];o[k[k.length-1]]=v}
@@ -356,7 +481,10 @@ $("main").addEventListener("input",e=>{if(e.target.dataset.search!=null){filter=
  if(p=="equip"||p=="dev")renderPick();
  if($("rep"))$("rep").textContent=report(cur)});
 $("main").addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;
- if(b.dataset.open){cur=cases.find(c=>c.id==b.dataset.open)||cur;view="case";step=0;render(true);return}
+ if(b.id=="coOut"){signOut();return}
+ if(b.id=="coBack"){auth.state="out";auth.msg="";renderPick();return}
+ if(b.dataset.open){cur=cases.find(c=>c.id==b.dataset.open)||cur;view="case";step=0;render(true);
+  if(co&&cur._author&&cur._author!=co.me){const opened=cur;refreshRole().then(ch=>{if(ch&&cur===opened&&view=="case")render()})}return}
  if(b.id=="bigNew"){$("newBtn").click();return}
  if(b.dataset.go!=null){step=+b.dataset.go;render(true)}
  else if(b.dataset.q){const k=b.dataset.q,v=b.dataset.val;cur.q[k]=cur.q[k]==v?"":v;save();keepScroll()}
@@ -366,17 +494,21 @@ $("main").addEventListener("click",async e=>{const b=e.target.closest("button");
  else if(b.dataset.res){cur.result=cur.result==b.dataset.res?"":b.dataset.res;save();keepScroll()}
  else if(b.id=="copyBtn"){try{await navigator.clipboard.writeText(report(cur));$("copied").textContent="Copied."}catch(err){let pre=$("rep");if(!pre){pre=document.createElement("pre");pre.id="rep";pre.textContent=report(cur);b.parentElement.after(pre)}const r=document.createRange();r.selectNodeContents(pre);const sel=getSelection();sel.removeAllRanges();sel.addRange(r);$("copied").textContent="Selected. Long-press to copy."}}
 });
-$("main").addEventListener("submit",e=>{if(e.target.id!="addForm")return;e.preventDefault();const v=$("newCause").value.trim();if(!v)return;cur.causes.push({t:v,r:{},a:""});save();render();$("newCause").focus()});
+$("main").addEventListener("submit",e=>{
+ if(e.target.id=="coForm"){e.preventDefault();if(auth.busy)return;document.activeElement&&document.activeElement.blur();e.target.dataset.step=="code"?verifyCode($("coCode").value):sendCode($("coEmail").value);return}
+ if(e.target.id!="addForm")return;e.preventDefault();const v=$("newCause").value.trim();if(!v)return;cur.causes.push({t:v,r:{},a:""});save();render();$("newCause").focus()});
 $("stepBar").addEventListener("click",e=>{const b=e.target.closest("[data-step]");if(b){step=+b.dataset.step;render(true)}});
 const setMode=m=>{mode=m;step=0;try{localStorage.setItem(KEY+"-mode",m)}catch(e){}render(true)};
 $("mQuick").addEventListener("click",()=>setMode("quick"));
 $("mDeep").addEventListener("click",()=>setMode("deep"));
 $("homeBtn").addEventListener("click",()=>{view="home";render(true)});
-$("newBtn").addEventListener("click",()=>{view="case";cur=blank();cases.unshift(cur);save();step=0;render(true);$("f-equip")?.focus()});
+$("main").addEventListener("change",e=>{if(e.target.id=="coPick"&&sb){sb.auth.getUser().then(({data})=>data&&data.user&&enterCompany(data.user,e.target.value))}});
+$("newBtn").addEventListener("click",()=>{view="case";cur=blank();if(co)cur._author=co.me;cases.unshift(cur);save();step=0;render(true);$("f-equip")?.focus()});
 $("delBtn").addEventListener("click",()=>{$("dlgMsg").textContent=`Delete "${nameOf(cur)}"? This can't be undone.`;try{$("dlg").showModal()}catch(e){}});
 $("dlgNo").addEventListener("click",()=>$("dlg").close());
-$("dlgYes").addEventListener("click",()=>{$("dlg").close();const id=cur.id;cases=cases.filter(c=>c!==cur);removeRemote(id);cur=cases[0]||blank();cache();step=0;view="home";render(true)});
-setSync("local");render();startSync();
+$("dlgYes").addEventListener("click",()=>{$("dlg").close();if(!canEdit(cur))return;const id=cur.id;cases=cases.filter(c=>c!==cur);removeRemote(id);cur=cases[0]||blank();cache();step=0;view="home";render(true)});
+setSync("local");render();
+(async()=>{if(!(await startCompany()))startSync()})();
 }
 </script>
 </body>
